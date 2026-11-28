@@ -50,8 +50,9 @@ uv run --script usergraph.py
 ```
 
 - At start, select the time zone and the time range (1 hour, 1 day, 1 week, 1 month, 3 months, 6 months, 1 year or all data).
+- If the log has more than one room, select the room by menu number, room id or part of the name. The graph stays on that room.
 - Time labels follow the daylight saving time rules of the zone you select.
-- Skip the menus with `--tz` and `--range`, for example `--tz Europe/London --range week`. Run `uv run --script usergraph.py --help` for all options.
+- Skip the menus with `--tz`, `--range` and `--room`, for example `--tz Europe/London --range week --room 12345`. Run `uv run --script usergraph.py --help` for all options.
 - Press Ctrl+C to stop.
 
 The demo uses fake data. Make the GIF again with `vhs docs/demo/usergraph.tape` ([vhs](https://github.com/charmbracelet/vhs)).
