@@ -18,6 +18,9 @@ A second menu asks for the time range: 1 hour, 1 day, 1 week, 1 month, 3 months,
 6 months, 1 year or all data. Use ``--range KEY`` (for example ``--range week``) to skip it.
 A month is 30 days and a year is 365 days. The x axis covers the whole range.
 
+The graph stays on one room: the room given with ``--room ID``, or else the room of the
+newest snapshot at start. A newer snapshot from another room does not change it.
+
 Colours:
     cyan line   = user count
     yellow line = average in the window
@@ -26,6 +29,7 @@ Colours:
 Run it:
     uv run --script usergraph.py
     uv run --script usergraph.py --tz America/New_York --range week
+    uv run --script usergraph.py --room 75738289
     uv run --script usergraph.py --hours 6
     uv run --script usergraph.py --once
 """
@@ -109,6 +113,37 @@ def parse_lines(lines: list[str]) -> list[Point]:
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
     return points
+
+
+@dataclass(frozen=True)
+class Room:
+    """One room in the log, with its newest name."""
+
+    room_id: int
+    name: str
+    snapshots: int
+    last_seen: datetime
+
+
+def rooms_in(points: list[Point]) -> list[Room]:
+    """List the rooms in the log, most recently seen first.
+
+    A room can be renamed, so each room gets the name of its newest snapshot.
+
+    Args:
+        points: All points.
+
+    Returns:
+        One entry for each room id.
+    """
+    newest: dict[int, Point] = {}
+    counts: dict[int, int] = {}
+    for p in points:
+        counts[p.room_id] = counts.get(p.room_id, 0) + 1
+        if p.room_id not in newest or p.taken_at >= newest[p.room_id].taken_at:
+            newest[p.room_id] = p
+    rooms = [Room(rid, p.room_name, counts[rid], p.taken_at) for rid, p in newest.items()]
+    return sorted(rooms, key=lambda r: r.last_seen, reverse=True)
 
 
 def select(points: list[Point], hours: float, room_id: int | None, now: datetime) -> list[Point]:
@@ -322,7 +357,13 @@ def fit(text: str, width: int) -> str:
 
 
 def draw(
-    points: list[Point], hours: float, label: str, source: Path, tz: ZoneInfo, now: datetime
+    points: list[Point],
+    hours: float,
+    label: str,
+    source: Path,
+    tz: ZoneInfo,
+    now: datetime,
+    room_id: int | None = None,
 ) -> None:
     """Clear the terminal and draw the graph with plotext.
 
@@ -333,6 +374,7 @@ def draw(
         source: The snapshots file, for the "no snapshots" message.
         tz: The display zone. Each label uses the DST rules at its own time.
         now: The current time (aware). It is the right edge of the axis.
+        room_id: The selected room, for the "no snapshots" message.
     """
     import plotext as plt  # Imported here so the tests do not need plotext.
 
@@ -343,7 +385,9 @@ def draw(
     plt.plotsize(width, max(height - 2, 10))
 
     if not points:
-        plt.title(f"No snapshots in the last {label} in {source}")
+        room = f" for room {room_id}" if room_id is not None else ""
+        when = "" if hours <= 0 else f" in the last {label}"
+        plt.title(fit(f"No snapshots{room}{when} in {source}", width - 6))
         plt.show()
         return
 
@@ -376,7 +420,7 @@ def draw(
     zone = f"{last.tzname()} {utc_offset(last)}"
     title = (
         f"{window} | now {newest.count} | avg {avg:.1f} | last {last:%H:%M} {zone} | "
-        f"{len(points)} snapshots | {newest.room_name}"
+        f"{len(points)} snapshots | {newest.room_name} (#{newest.room_id})"
     )
     # plotext draws no title at all if it is wider than the plot, so cut it.
     plt.title(fit(title, width - 6))
@@ -422,7 +466,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--hours", type=float, default=None, help="custom range in hours (0 = all), skips the menu"
     )
-    parser.add_argument("--room", type=int, default=None, help="room id (default: newest room)")
+    parser.add_argument(
+        "--room", type=int, default=None, help="room id (default: newest room at start)"
+    )
     parser.add_argument(
         "--poll", type=float, default=2, help="seconds between file checks (default 2)"
     )
@@ -449,6 +495,14 @@ def main(argv: list[str] | None = None) -> int:
         else:
             key = args.range or (ask_range() if interactive else DEFAULT_RANGE)
             label, hours = range_hours(key)
+        # Fix the room now, so the graph does not jump when a newer snapshot is from
+        # another room. An empty log keeps None: the first room that appears is shown.
+        rooms = rooms_in(load(args.file))
+        room_id = args.room
+        if room_id is None and rooms:
+            room_id = rooms[0].room_id
+        elif room_id is not None and room_id not in {r.room_id for r in rooms}:
+            print(f"Room {room_id} is not in {args.file} yet. Waiting for its snapshots.")
     except (EOFError, KeyboardInterrupt):
         print()
         return 0
@@ -461,8 +515,11 @@ def main(argv: list[str] | None = None) -> int:
             if key != last_key:
                 last_key = key
                 now = datetime.now(UTC)
-                points = select(load(args.file), hours, args.room, now)
-                draw(points, hours, label, args.file, tz, now)
+                all_points = load(args.file)
+                if room_id is None and all_points:
+                    room_id = rooms_in(all_points)[0].room_id
+                points = select(all_points, hours, room_id, now)
+                draw(points, hours, label, args.file, tz, now, room_id)
                 sys.stdout.flush()
             if args.once:
                 return 0
