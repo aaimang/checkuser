@@ -18,8 +18,10 @@ A second menu asks for the time range: 1 hour, 1 day, 1 week, 1 month, 3 months,
 6 months, 1 year or all data. Use ``--range KEY`` (for example ``--range week``) to skip it.
 A month is 30 days and a year is 365 days. The x axis covers the whole range.
 
-The graph stays on one room: the room given with ``--room ID``, or else the room of the
-newest snapshot at start. A newer snapshot from another room does not change it.
+If the log has more than one room, a third menu lists each room with its id, newest name,
+number of snapshots and last time seen. Select by menu number, room id or part of the name.
+Use ``--room ID`` to skip it. The graph stays on that room, also when a newer snapshot is
+from another room.
 
 Colours:
     cyan line   = user count
@@ -144,6 +146,53 @@ def rooms_in(points: list[Point]) -> list[Room]:
             newest[p.room_id] = p
     rooms = [Room(rid, p.room_name, counts[rid], p.taken_at) for rid, p in newest.items()]
     return sorted(rooms, key=lambda r: r.last_seen, reverse=True)
+
+
+def pick_room(answer: str, rooms: list[Room]) -> int | None:
+    """Turn a menu answer into a room id.
+
+    Args:
+        answer: Empty (newest room), a menu number, a room id, or part of a room name.
+        rooms: The rooms, in menu order.
+
+    Returns:
+        The room id, or ``None`` if the answer matches no room or more than one room.
+    """
+    answer = answer.strip()
+    if not rooms:
+        return None
+    if not answer:
+        return rooms[0].room_id
+    if answer.isdigit():
+        number = int(answer)
+        if 1 <= number <= len(rooms):
+            return rooms[number - 1].room_id
+        return number if number in {r.room_id for r in rooms} else None
+    matches = [r for r in rooms if answer.casefold() in r.name.casefold()]
+    return matches[0].room_id if len(matches) == 1 else None
+
+
+def ask_room(rooms: list[Room], tz: tzinfo) -> int:
+    """Show the room menu and return the chosen room id.
+
+    Raises:
+        EOFError: If the input closes before a valid answer.
+    """
+    print("\nSelect the room:\n")
+    print(f"  {'':>3} {'Room id':>10}  {'Room name':<45} {'Snapshots':>9}  Last seen")
+    for number, room in enumerate(rooms, start=1):
+        default = "  [default]" if number == 1 else ""
+        seen = room.last_seen.astimezone(tz).strftime("%d/%m/%y %H:%M")
+        print(
+            f"  {number:>2}. {room.room_id:>10}  {fit(room.name, 45):<45} "
+            f"{room.snapshots:>9}  {seen}{default}"
+        )
+    print("\nType a number, a room id or part of the name. Press Enter for the newest room.")
+    while True:
+        room_id = pick_room(input("> "), rooms)
+        if room_id is not None:
+            return room_id
+        print("No room matches, or more than one room matches. Try again.")
 
 
 def select(points: list[Point], hours: float, room_id: int | None, now: datetime) -> list[Point]:
@@ -467,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
         "--hours", type=float, default=None, help="custom range in hours (0 = all), skips the menu"
     )
     parser.add_argument(
-        "--room", type=int, default=None, help="room id (default: newest room at start)"
+        "--room", type=int, default=None, help="room id, skips the room menu (default: newest room)"
     )
     parser.add_argument(
         "--poll", type=float, default=2, help="seconds between file checks (default 2)"
@@ -500,7 +549,10 @@ def main(argv: list[str] | None = None) -> int:
         rooms = rooms_in(load(args.file))
         room_id = args.room
         if room_id is None and rooms:
-            room_id = rooms[0].room_id
+            if interactive and len(rooms) > 1:
+                room_id = ask_room(rooms, ZoneInfo(zone))
+            else:
+                room_id = rooms[0].room_id
         elif room_id is not None and room_id not in {r.room_id for r in rooms}:
             print(f"Room {room_id} is not in {args.file} yet. Waiting for its snapshots.")
     except (EOFError, KeyboardInterrupt):

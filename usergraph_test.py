@@ -145,6 +145,35 @@ def test_rooms_in_uses_newest_name_and_order() -> None:
     assert rooms_in([]) == []
 
 
+def test_pick_room() -> None:
+    from usergraph import pick_room, rooms_in
+
+    rooms = rooms_in(parse_lines(ROOM_LINES))
+    assert pick_room("", rooms) == 12  # newest room
+    assert pick_room("2", rooms) == 75738289  # menu number
+    assert pick_room("80526653", rooms) == 80526653  # room id
+    assert pick_room("12", rooms) == 12  # room id, not a menu number
+    assert pick_room("pool", rooms) == 80526653  # part of the name, any case
+    assert pick_room("cafe", rooms) is None  # two rooms match
+    assert pick_room("old name", rooms) is None  # only the newest name counts
+    assert pick_room("999", rooms) is None
+    assert pick_room("", []) is None
+
+
+def test_ask_room_retries_until_valid(monkeypatch, capsys) -> None:
+    from zoneinfo import ZoneInfo
+
+    import usergraph
+
+    rooms = usergraph.rooms_in(parse_lines(ROOM_LINES))
+    answers = iter(["cafe", "999", "lounge"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    assert usergraph.ask_room(rooms, ZoneInfo("Asia/Kuala_Lumpur")) == 75738289
+    out = capsys.readouterr().out
+    assert out.count("Try again.") == 2
+    assert "25/11/26 19:00" in out  # last seen in the chosen zone
+
+
 def test_selected_room_stays_when_newer_room_appears() -> None:
     points = parse_lines(ROOM_LINES)
     chosen = select(points, 0, 80526653, NOW)
